@@ -1,0 +1,109 @@
+# Distiller configuration.
+# Every tunable lives here. If you find yourself editing a constant in Python,
+# it belongs in this file instead.
+
+paths:
+  library: "~/Google Drive/My Drive/year-books/2026"
+  vault: "~/Obsidian/distiller-vault"
+  # Indexed as link targets (CLAUDE.md §4c). Add your existing vault here to
+  # let new claims connect to notes you wrote years ago.
+  index_paths:
+    - "~/Obsidian/distiller-vault/01-Claims"
+    - "~/Obsidian/distiller-vault/03-Notes"
+    # - "~/Obsidian/existing-vault"     # read-only; never written to
+  state: "./state"
+  fixtures: "./tests/fixtures"
+
+models:
+  prefilter: claude-haiku-4-5-20251001
+  selector: claude-sonnet-5
+  linker: claude-haiku-4-5-20251001
+  deep: claude-opus-4-8
+  max_tokens: 4096
+
+# Session one: leave batch disabled. Sync is simpler to debug and you have
+# nowhere near enough volume for the 50% discount to matter yet.
+batch:
+  enabled: false
+  chunk_size: 1000          # requests per batch submission
+  poll_interval_sec: 45
+  expiry_hours: 24          # Anthropic's limit; anything unfinished returns `expired`
+
+selection:
+  max_per_chapter: 5
+  score_floor: 0.75
+  criteria_weights:         # tune these before you tune the prompt
+    argument: 1.0
+    evidence: 1.0
+    formulation: 0.8
+    reversal: 1.2           # weighted up on purpose — see CLAUDE.md §6
+  prefilter:
+    enabled: false          # session 3
+    target_kill_rate: 0.70  # alert if it drifts below 0.55
+
+claim:
+  min_words: 5
+  max_words: 14
+  forbidden_substrings:     # meta-commentary markers; reject on match
+    - "this passage"
+    - "this excerpt"
+    - "the author"
+    - "the book"
+    - "the chapter"
+  strip_chars: ':/\\|#^[]"'  # filesystem safety — claim becomes a filename
+
+review:
+  daily_highlight_cap: 100
+  link_suggestions_per_claim: 5
+  link_review_session_cap: 20
+  link_queue_drip: 20        # backfill suggestions promoted to review per day (§4c)
+
+thresholds:
+  claim_dedup: 0.92         # >= this is the same claim; merge as evidence
+  link_candidate_low: 0.70  # below this, embeddings say nothing
+  link_candidate_high: 0.92
+  intra_book_autoaccept: 0.75
+  bears_on: 0.72            # claim -> your own notes
+  complicates: 0.60         # lower on purpose — surfaces immediately, bypasses the queue
+  contradiction: 0.60       # deliberately lower — see CLAUDE.md §4
+  fuzzy_match: 90           # rapidfuzz, Drive filename vs Readwise title
+
+note_index:
+  chunk_max_words: 300
+  split_on: ["h2", "h3"]
+  include_heading_in_embedding: true
+
+embeddings:
+  model: BAAI/bge-small-en-v1.5
+  device: mps               # Apple Silicon; "cpu" elsewhere
+  batch_size: 64
+
+evidence_tiers:             # corroboration weight by source type — CLAUDE.md §3b
+  meta_analysis: 1.0
+  primary_study: 0.8
+  scholarship: 0.5
+  trade: 0.3
+  fiction: 0.0              # excluded from the evidence graph entirely
+
+budget:
+  daily_usd_cap: 2.00       # breach ABORTS the run — never silently downgrades
+  monthly_usd_cap: 30.00
+  max_books_per_run: 10
+  max_chapters_per_book: 60 # guards a malformed EPUB parsed as 4,000 chapters
+
+readwise:
+  base_rate_per_min: 240
+  list_rate_per_min: 20     # Highlight LIST and Book LIST only
+  source_type: distiller
+  ai_tag: "AI-pick"         # written as ".AI-pick" in the note; renders "#AI-pick"
+  approved_tag: "JA-picks"
+  max_text_chars: 8191      # hard API limit; split at a paragraph break, never mid-sentence
+
+cite:
+  title_max_chars: 40
+  format: "<cite>{author}, {title}, {location}</cite>"
+
+logging:
+  level: INFO
+  format: json
+  status_note: "_meta/status.md"
