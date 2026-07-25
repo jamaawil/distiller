@@ -1,0 +1,23 @@
+# Fiction. See CLAUDE.md §3b: the claim model inverts here rather than
+# degrading gracefully — the passage IS the artifact, not evidence for a
+# proposition. Schema swaps claim -> note plus kind; writes to 04-Passages/;
+# evidence_tier=fiction; these nodes are registered as kind='passage' and
+# never enter the claims table, so they never enter the evidence graph.
+doc_type: fiction
+evidence_tier: fiction
+target_folder: 04-Passages
+extraction: passage_note
+prompt: |
+  This is a novel or other narrative fiction. The passage IS the artifact here — it is
+  not evidence for a claim about the world, and forcing it through that model produces
+  one of two failures: a generic theme label ("Obsession destroys the obsessed"), or a
+  plot summary dressed as a proposition ("Ahab pursues the whale"). Do neither. Instead
+  select passages worth keeping for their own sake and record what makes each one worth
+  keeping — a `craft` note on how a sentence does its work is usually the most valuable
+  kind here.
+criteria_weights:
+  craft: 1.0
+  formulation: 1.0
+  image: 1.0
+  turn: 1.0
+skip_section_kinds: [front, back]

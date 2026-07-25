@@ -19,24 +19,11 @@ from distiller.chunk import Book, parse
 from distiller.config import Config
 from distiller.config import load as load_config
 from distiller.db import connect, migrate
+from distiller.discover import book_uid
 from distiller.readwise import Readwise
 from distiller.score import Passage, score_chapter
 
 log = structlog.get_logger()
-
-
-def book_uid(path: str | Path) -> str:
-    """sha256(file_size + first 64KB + last 64KB). See CLAUDE.md §1 —
-    identity is content, never filename, mtime, or Readwise book_id."""
-    data = Path(path).expanduser().read_bytes()
-    size = len(data)
-    head = data[:65536]
-    tail = data[-65536:] if size > 65536 else b""
-    h = hashlib.sha256()
-    h.update(str(size).encode())
-    h.update(head)
-    h.update(tail)
-    return h.hexdigest()
 
 
 def highlight_url(uid: str, text: str) -> str:
@@ -123,17 +110,37 @@ def _ensure_book_row(conn, uid: str, book: Book, path: str) -> None:
         raise
 
 
-def _persist_passage(conn, uid: str, chapter_idx: int, url: str, passage: Passage) -> None:
+def _persist_passage(
+    conn, uid: str, chapter_idx: int, url: str, passage: Passage, config: Config
+) -> None:
+    from distiller.claims import upsert_claim
+    from distiller.score import _persist_paper_metadata
+
+    doc_type_row = conn.execute("SELECT doc_type, evidence_tier FROM books WHERE book_uid = ?", (uid,)).fetchone()
+    doc_type = doc_type_row["doc_type"] if doc_type_row else None
+    evidence_tier = doc_type_row["evidence_tier"] if doc_type_row else None
+
+    claim_id = upsert_claim(
+        conn,
+        passage.claim,
+        origin="distiller",
+        source_ref=f"{uid}:{chapter_idx}:{passage.location}",
+        doc_type=doc_type,
+        evidence_tier=evidence_tier,
+        config=config,
+    )
+
     conn.execute("BEGIN")
     try:
         conn.execute(
             """
             INSERT INTO passages
                 (highlight_url, book_uid, chapter_idx, text, claim, location,
-                 score, criterion, prompt_version, verified)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                 score, criterion, prompt_version, verified, claim_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             ON CONFLICT(highlight_url) DO UPDATE SET
-                claim = excluded.claim, score = excluded.score, criterion = excluded.criterion
+                claim = excluded.claim, score = excluded.score, criterion = excluded.criterion,
+                claim_id = excluded.claim_id
             """,
             (
                 url,
@@ -145,12 +152,15 @@ def _persist_passage(conn, uid: str, chapter_idx: int, url: str, passage: Passag
                 passage.score,
                 passage.criterion,
                 passage.prompt_version,
+                claim_id,
             ),
         )
         conn.commit()
     except Exception:
         conn.rollback()
         raise
+
+    _persist_paper_metadata(conn, claim_id, passage)
 
 
 def _record_push(conn, pushed: list[tuple[str, int | None]]) -> None:
@@ -188,9 +198,16 @@ def push_chapter(
     migrate(conn)
     _ensure_book_row(conn, uid, book, epub_path)
 
+    doc_type_row = conn.execute("SELECT doc_type FROM books WHERE book_uid = ?", (uid,)).fetchone()
+    doc_type = doc_type_row["doc_type"] if doc_type_row else None
+    if doc_type == "fiction":
+        # CLAUDE.md §3b: fiction never enters the evidence graph or the
+        # claim model, and has no claim to hold up in Daily Review.
+        raise ValueError("fiction is never pushed to Readwise — it materializes straight to 04-Passages/")
+
     passages = _existing_passages(conn, uid, chapter_idx)
     if passages is None:
-        passages = score_chapter(book, chapter, config=config)
+        passages = score_chapter(book, chapter, config=config, doc_type=doc_type or "book")
 
     cap = config.review.daily_highlight_cap
     if limit is not None:
@@ -207,7 +224,7 @@ def push_chapter(
     payload = []
     for p in passages:
         url = highlight_url(uid, p.text)
-        _persist_passage(conn, uid, chapter_idx, url, p)
+        _persist_passage(conn, uid, chapter_idx, url, p, config)
         persisted.append((url, p))
         payload.append(
             {

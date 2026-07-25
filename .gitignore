@@ -2,5 +2,7 @@
 .venv/
 __pycache__/
 *.pyc
-state/
+state/*
+!state/prompts/
+!state/prompts/**
 .python-version

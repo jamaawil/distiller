@@ -1,0 +1,14 @@
+# Argumentative / trade nonfiction. The default profile — see CLAUDE.md §3
+# and §6. Selection and claim rules live in score.py's _selection_rubric and
+# CLAIM_RULES; this file records the profile's parameters, not the prompt
+# text itself, so the already-tested book path stays untouched.
+doc_type: book
+evidence_tier: trade
+target_folder: 01-Claims
+extraction: claim_generation
+criteria_weights:
+  argument: 1.0
+  evidence: 1.0
+  formulation: 1.0
+  reversal: 1.0
+skip_section_kinds: [front, back]

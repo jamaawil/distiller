@@ -1,0 +1,15 @@
+# Academic papers. See CLAUDE.md §3b: papers state their own claim — extract
+# it in the authors' framing, don't generate one. The metadata below (design,
+# n, effect, replication, doi) is what makes the evidence graph trustworthy.
+doc_type: paper
+evidence_tier: primary_study
+target_folder: 01-Claims
+extraction: claim_extraction
+prompt: |
+  This is an academic paper. Extract the paper's OWN stated claim or finding, in the
+  authors' framing — do not generate a new claim, paraphrase into your own words, or
+  summarize the topic. Papers state their own claims; your job is to find and report
+  it verbatim in substance, along with the study metadata that makes it trustworthy:
+  design, sample size, effect size, replication status, and DOI. Leave a field blank
+  (omit it) rather than guessing when the paper doesn't state it.
+skip_section_kinds: [front, back]

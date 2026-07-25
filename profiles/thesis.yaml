@@ -1,0 +1,17 @@
+# Theses and dissertations. See CLAUDE.md §3b — two traps: the literature
+# review is other people's work (skip it entirely for extraction, never
+# attribute secondhand claims to the thesis author), and a thesis is by
+# definition one sustained argument, so expect most of them to land on the
+# distillation_fidelity "read whole" list (CLAUDE.md §4b). Shares the book
+# path's claim-generation prompt — same mechanics, narrower scope.
+doc_type: thesis
+evidence_tier: scholarship
+target_folder: 01-Claims
+extraction: claim_generation
+criteria_weights:
+  argument: 1.0
+  evidence: 1.0
+  formulation: 1.0
+  reversal: 1.0
+skip_section_kinds: [front, back, lit_review]
+secondhand_section_kinds: [lit_review]

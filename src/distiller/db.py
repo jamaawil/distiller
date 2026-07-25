@@ -101,13 +101,17 @@ def acquire_lock(conn: sqlite3.Connection, job: str) -> str:
 
 
 def release_lock(
-    conn: sqlite3.Connection, run_id: str, status: str, usd_spent: float = 0.0
+    conn: sqlite3.Connection,
+    run_id: str,
+    status: str,
+    usd_spent: float = 0.0,
+    note: str | None = None,
 ) -> None:
     conn.execute("BEGIN")
     try:
         conn.execute(
-            "UPDATE runs SET status = ?, ended_at = ?, usd_spent = ? WHERE run_id = ?",
-            (status, datetime.now(timezone.utc).isoformat(), usd_spent, run_id),
+            "UPDATE runs SET status = ?, ended_at = ?, usd_spent = ?, note = ? WHERE run_id = ?",
+            (status, datetime.now(timezone.utc).isoformat(), usd_spent, note, run_id),
         )
         conn.commit()
     except sqlite3.Error:

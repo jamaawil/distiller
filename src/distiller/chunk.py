@@ -17,10 +17,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import ebooklib
+import fitz
 from ebooklib import epub
 from lxml import html as lhtml
 
 MIN_PARAGRAPH_CHARS = 40
+MIN_PDF_TEXT_CHARS = 500  # below this a PDF is almost certainly scanned images, not text
 
 _FOOTNOTE_MARKER_RE = re.compile(r"\[\d+\]")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -51,6 +53,13 @@ _BACK_KEYWORDS = (
     "colophon",
 )
 _LIT_REVIEW_KEYWORDS = ("literature review", "related work")
+_CHAPTER_HEADING_RE = re.compile(r"^\s*chapter\s+\d+\b.*$", re.I | re.M)
+
+
+class NeedsOcrError(Exception):
+    """A PDF whose extracted text is too short to be a real text layer —
+    almost certainly scanned page images. CLAUDE.md §9b: don't silently
+    produce nothing, flag it so the book can be routed to OCR instead."""
 
 
 @dataclass
@@ -127,8 +136,108 @@ def _meta(raw_book: epub.EpubBook, name: str) -> str | None:
     return values[0][0] if values else None
 
 
+def _pdf_blocks(pdf_path: Path) -> list[str]:
+    """Text blocks in reading order across the whole document. "blocks"
+    mode groups by PyMuPDF's own layout detection — genuine visual
+    paragraph boundaries — rather than the flat "text" mode, which returns
+    one continuous run per page with no reliable paragraph breaks. Real
+    section headings (Abstract, Chapter N) are visually distinct blocks in
+    almost every PDF, which is exactly the structure detect_type's
+    heuristics need to see."""
+    doc = fitz.open(str(pdf_path))
+    blocks = []
+    for page in doc:
+        for b in page.get_text("blocks"):
+            text = _clean_text(b[4])
+            if text:
+                blocks.append(text)
+    doc.close()
+    return blocks
+
+
+def _split_pdf_chapters(blocks: list[str]) -> list[tuple[str | None, list[str]]]:
+    """Split on standalone 'Chapter N' heading blocks if any exist;
+    otherwise the whole document is one chapter — CLAUDE.md §3b: papers
+    are short enough to score in one call and don't need chapter
+    checkpointing."""
+    heading_idxs = [
+        i for i, b in enumerate(blocks) if len(b) < 80 and _CHAPTER_HEADING_RE.match(b)
+    ]
+    if not heading_idxs:
+        return [(None, blocks)]
+
+    chapters = []
+    if heading_idxs[0] > 0:
+        chapters.append((None, blocks[: heading_idxs[0]]))
+    for i, start in enumerate(heading_idxs):
+        end = heading_idxs[i + 1] if i + 1 < len(heading_idxs) else len(blocks)
+        chapters.append((blocks[start], blocks[start + 1 : end]))
+    return chapters
+
+
+def _parse_pdf(pdf_path: Path) -> Book:
+    doc = fitz.open(str(pdf_path))
+    title = (doc.metadata.get("title") or "").strip() or pdf_path.stem
+    author = (doc.metadata.get("author") or "").strip() or "Unknown"
+    doc.close()
+
+    blocks = _pdf_blocks(pdf_path)
+    total_chars = sum(len(b) for b in blocks)
+    if total_chars < MIN_PDF_TEXT_CHARS:
+        raise NeedsOcrError(
+            f"{pdf_path}: only {total_chars} chars extracted — likely scanned images"
+        )
+
+    chapters: list[Chapter] = []
+    for chapter_title, body_blocks in _split_pdf_chapters(blocks):
+        paragraphs = [
+            Paragraph(para_idx=i, char_offset=0, text=b)
+            for i, b in enumerate(body_blocks)
+            if len(b) >= MIN_PARAGRAPH_CHARS
+        ]
+        if not paragraphs:
+            continue
+        chapters.append(Chapter(idx=len(chapters), title=chapter_title, paragraphs=paragraphs))
+
+    total = len(chapters)
+    for i, chapter in enumerate(chapters):
+        position_ratio = i / total if total else 0.0
+        chapter.section_kind = _classify_section_kind(chapter.title, position_ratio)
+
+    return Book(title=title, author=author, chapters=chapters)
+
+
+def raw_text_sample(path: str | Path, max_chars: int = 20000) -> str:
+    """Unfiltered text for detect_type, preserving real line/paragraph
+    structure — the heading heuristics ("^abstract", "^chapter 3") anchor
+    on line starts, and MIN_PARAGRAPH_CHARS in parse() drops exactly the
+    short heading-only lines ("Abstract", "Methods") those heuristics look
+    for. PDF blocks are unfiltered; EPUB reuses parse() since chapter
+    titles are already extracted as their own field there."""
+    p = Path(path).expanduser()
+    if p.suffix.lower() == ".pdf":
+        text = "\n\n".join(_pdf_blocks(p))
+        return text[:max_chars]
+
+    book = parse(p)
+    paragraphs = []
+    n_chars = 0
+    for chapter in book.chapters:
+        if chapter.title:
+            paragraphs.append(chapter.title)
+        for para in chapter.paragraphs:
+            paragraphs.append(para.text)
+            n_chars += len(para.text)
+            if n_chars >= max_chars:
+                return "\n\n".join(paragraphs)
+    return "\n\n".join(paragraphs)
+
+
 def parse(path: str | Path) -> Book:
     epub_path = Path(path).expanduser()
+    if epub_path.suffix.lower() == ".pdf":
+        return _parse_pdf(epub_path)
+
     raw_book = epub.read_epub(str(epub_path))
 
     title = _meta(raw_book, "title") or epub_path.stem
