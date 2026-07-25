@@ -17,11 +17,22 @@ biography, rather than about the world.
 
 # Learned examples
 
-## Corrected claims (n=1)
+## Corrected claims (n=3)
 - was: "Tens of thousands of US industrial chemicals remain untested for human harm" -> now: "There are more than ten thousand that are never tested for human harm." (A Terrible Thing to Waste)
+- was: "Extreme chronic noise can make sudden silence itself feel traumatic" -> now: "Industrial factory noise was so extreme it disabled communication and normal reactions" (Zero Decibels: The Quest for Absolute Silence)
+- was: "Absolute silence has never existed anywhere and never will" -> now: "Pure, absolute silence has never existed and cannot exist" (Zero Decibels: The Quest for Absolute Silence)
 
-## Kept (n=1)
+## Kept (n=10)
 - Adding iodine to salt closed a 15-point IQ gap cheaply
+- A single elaborate hare recipe was famous enough to draw crowds in Paris streets
+- Post-war Britain rationed nearly all basic foods including fresh produce
+- Publishing contracts let uninvolved firms permanently profit from another's original risk
+- English travelers wrongly assume unfamiliar Mediterranean meat is disguised horse or goat
+- Brandade forms a cream only if cod, oil, and milk stay merely tepid
+- A single food's taste can evoke an entire civilization's history
+- A regional peasant dish becomes costly once its ingredients aren't already on hand
+- A properly cooked omelette must stay too soft to hold a folded shape
+- Claimed regional flavor differences in snails come from cooking liquid, not diet
 
 ## Discarded (n=1)
 - [0.90] Iodine deficiency is a major unrecognized cause of lowered intelligence
