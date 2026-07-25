@@ -154,9 +154,25 @@ def _source_label(conn, node_id: str, config: Config) -> str | None:
     return None
 
 
+def _wikilink_target(row, config: Config) -> str:
+    """A claim IS its own note, so its text sanitizes straight to a
+    filename. A note_chunk is NOT its own note — CLAUDE.md §4c: 'links
+    point at the heading anchor, not the whole file' — so this renders
+    [[Basename#Heading]] from source_ref (path#heading@idx) instead of the
+    full (up to 300-word) chunk text, which would otherwise build a
+    wikilink to a note that could never exist."""
+    if row["kind"] == "note_chunk" and row["source_ref"]:
+        path_part, _, rest = row["source_ref"].partition("#")
+        heading, _, _ = rest.rpartition("@")
+        basename = Path(path_part).stem
+        return f"{basename}#{heading}" if heading else basename
+    return sanitize_filename(row["text"], config.claim.strip_chars)
+
+
 def _related_links_body(conn, claim_id: str, config: Config, *, status: str, limit: int | None = None) -> str:
     query = (
-        "SELECT n.node_id AS node_id, n.text AS text, l.predicate AS predicate, l.strength AS strength "
+        "SELECT n.node_id AS node_id, n.text AS text, n.kind AS kind, n.source_ref AS source_ref, "
+        "l.predicate AS predicate, l.strength AS strength "
         "FROM links l JOIN nodes n ON n.node_id = l.dst_node_id "
         "WHERE l.src_node_id = ? AND l.status = ? AND l.scope IN ('inter', 'project') "
         "ORDER BY l.strength DESC"
@@ -167,10 +183,14 @@ def _related_links_body(conn, claim_id: str, config: Config, *, status: str, lim
 
     lines = []
     for r in rows:
-        source = _source_label(conn, r["node_id"], config)
-        suffix = f" — {source}" if source else ""
+        if r["kind"] == "note_chunk":
+            snippet = r["text"][:120] + ("…" if len(r["text"]) > 120 else "")
+            suffix = f" — {snippet}"
+        else:
+            source = _source_label(conn, r["node_id"], config)
+            suffix = f" — {source}" if source else ""
         lines.append(
-            f"- [[{sanitize_filename(r['text'], config.claim.strip_chars)}]] "
+            f"- [[{_wikilink_target(r, config)}]] "
             f"#{r['predicate']} ({r['strength']:.2f}){suffix}"
         )
     return "\n".join(lines)

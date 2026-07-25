@@ -242,7 +242,7 @@ def _chunk_note(path: Path, config: Config) -> list[tuple[str | None, str]]:
     return chunks
 
 
-_EXCLUDED_DIR_PREFIXES = ("_meta", "_scripts", ".obsidian")
+_EXCLUDED_DIR_PREFIXES = ("_meta", "_scripts", ".obsidian", "_Architecture")
 
 
 def _dedupe_nested_paths(paths: list[Path]) -> list[Path]:
