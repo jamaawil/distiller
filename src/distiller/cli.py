@@ -333,19 +333,28 @@ def distill(
 @cli.command()
 @click.option("--path", "epub_path", type=click.Path(exists=True))
 @click.option("--chapter", "chapter_idx", type=int)
+@click.option("--all", "push_all_flag", is_flag=True, help="drain every scored, unpushed passage across the whole library")
 @click.option("--limit", "limit_n", type=int, default=None)
-def push(epub_path: str | None, chapter_idx: int | None, limit_n: int | None) -> None:
+def push(epub_path: str | None, chapter_idx: int | None, push_all_flag: bool, limit_n: int | None) -> None:
     """Push queued passages to Readwise as highlights."""
-    if not (epub_path and chapter_idx is not None):
-        raise NotImplementedError(
-            "only `push --path X --chapter N [--limit N]` is implemented so far"
-        )
-
-    from distiller.push import push_chapter
-
     config = load()
     conn = connect(Path(config.paths.state) / "queue.db")
     migrate(conn)
+
+    if push_all_flag:
+        from distiller.push import push_all
+
+        with _job_status(conn, config, "push", "all"):
+            pushed = push_all(config=config, limit=limit_n)
+        click.echo(f"pushed {len(pushed)} highlights")
+        for p in pushed:
+            click.echo(f"  [{p['title']}] {p['claim']}")
+        return
+
+    if not (epub_path and chapter_idx is not None):
+        raise click.UsageError("pass either --all, or --path X --chapter N [--limit N]")
+
+    from distiller.push import push_chapter
 
     with _job_status(conn, config, "push", f"{epub_path} ch{chapter_idx}"):
         pushed = push_chapter(epub_path, chapter_idx, config=config, limit=limit_n)
@@ -374,6 +383,38 @@ def promote(since_iso: str | None) -> None:
         f"corrected={counts['corrected']} unchanged={counts['unchanged']} "
         f"unknown={counts['unknown']}"
     )
+
+
+@cli.command(name="review-sync")
+@click.option("--since", "since_iso", default=None, help="ISO 8601 watermark override for promote")
+def review_sync(since_iso: str | None) -> None:
+    """promote -> sweep --incremental -> materialize, chained. CLAUDE.md
+    §2: these always run together; splitting them into separate triggers
+    just means forgetting the third."""
+    from distiller.config import load
+    from distiller.db import connect, migrate
+    from distiller.link import sweep_incremental
+    from distiller.materialize import materialize_all
+    from distiller.promote import promote as run_promote
+
+    config = load()
+    conn = connect(Path(config.paths.state) / "queue.db")
+    migrate(conn)
+
+    with _job_status(conn, config, "review-sync"):
+        counts = run_promote(conn, config=config, since=since_iso)
+        sweep_report = sweep_incremental(conn, config=config)
+        paths = materialize_all(conn, config=config)
+
+    click.echo(
+        f"promote: kept={counts['kept']} discarded={counts['discarded']} "
+        f"corrected={counts['corrected']} unchanged={counts['unchanged']} unknown={counts['unknown']}"
+    )
+    click.echo(
+        f"sweep: {sweep_report['n_new_claims']} new claim(s), {sweep_report['n_linked']} linked, "
+        f"{sweep_report['n_skipped']} already judged"
+    )
+    click.echo(f"materialize: {len(paths)} note(s) written")
 
 
 @cli.command()

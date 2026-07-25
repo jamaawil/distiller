@@ -275,3 +275,99 @@ def push_chapter(
 
     log.info("push.done", chapter=chapter_idx, n=len(persisted), book=book.title)
     return [p for _, p in persisted]
+
+
+def _unpushed_rows(conn, limit: int) -> list:
+    """Already-scored, unpushed passages across the whole library, best
+    score first — the bulk counterpart to push_chapter's single-chapter
+    form. CLAUDE.md §2: 'push | Drain queue -> up to 100 .AI-pick
+    highlights into Readwise.' Fiction never reaches this table (it's
+    registered as fiction_passages nodes instead, §3b), so no doc_type
+    filter is needed here."""
+    return conn.execute(
+        """
+        SELECT p.book_uid AS book_uid, p.chapter_idx AS chapter_idx, p.highlight_url AS highlight_url,
+               p.text AS text, p.claim AS claim, p.location AS location,
+               b.title AS title, b.author AS author
+        FROM passages p JOIN books b ON b.book_uid = p.book_uid
+        WHERE p.pushed_at IS NULL AND p.claim IS NOT NULL
+        ORDER BY p.score DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+
+
+def push_all(*, config: Config | None = None, limit: int | None = None) -> list[dict]:
+    """Drain the queue across every book at once, capped at
+    review.daily_highlight_cap (or `limit`, if lower). Same persist-before-
+    push and match-by-url discipline as push_chapter, just spanning
+    however many books currently have scored, unpushed passages."""
+    config = config or load_config()
+    conn = connect(Path(config.paths.state) / "queue.db")
+    migrate(conn)
+
+    cap = config.review.daily_highlight_cap
+    if limit is not None:
+        cap = min(cap, limit)
+
+    rows = _unpushed_rows(conn, cap)
+    if not rows:
+        return []
+
+    rw = Readwise()
+    payload = []
+    summaries = []
+    for r in rows:
+        title = truncate_title(r["title"] or "", config.cite.title_max_chars)
+        cite = config.cite.format.format(author=r["author"] or "", title=title, location=r["location"])
+        note = f"**Claim:** {r['claim']}\n{cite}\n.{config.readwise.ai_tag}"
+        payload.append(
+            {
+                "text": r["text"],
+                "title": title,
+                "author": r["author"],
+                "note": note,
+                "location": r["location"],
+                "location_type": "order",
+                "category": "books",
+                "source_type": config.readwise.source_type,
+                "highlight_url": r["highlight_url"],
+                "highlighted_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        summaries.append(
+            {
+                "book_uid": r["book_uid"],
+                "chapter_idx": r["chapter_idx"],
+                "title": r["title"],
+                "claim": r["claim"],
+            }
+        )
+
+    push_started_at = datetime.now(timezone.utc).isoformat()
+    rw.create_highlights(payload)
+
+    submitted_urls = {r["highlight_url"] for r in rows}
+    url_to_id: dict[str, int] = {
+        h["url"]: h["id"]
+        for h in rw.export(updated_after=push_started_at)
+        if h.get("url") in submitted_urls
+    }
+
+    pushed_pairs = [(r["highlight_url"], url_to_id.get(r["highlight_url"])) for r in rows]
+    missing = [url for url, rid in pushed_pairs if rid is None]
+    if missing:
+        log.warning("push.id_lookup_missing", urls=missing)
+
+    _record_push(conn, pushed_pairs)
+
+    for _url, rid in pushed_pairs:
+        if rid is not None:
+            try:
+                rw.add_tag(rid, config.readwise.ai_tag)
+            except Exception:
+                log.warning("push.tag_failed", readwise_id=rid)
+
+    log.info("push.all_done", n=len(rows))
+    return summaries
