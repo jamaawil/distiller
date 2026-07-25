@@ -443,6 +443,42 @@ def sweep_backfill(conn, *, config: Config | None = None, dry_run: bool = False)
     return {**report, "sweep_id": sweep_id}
 
 
+def promote_queued(conn, *, config: Config | None = None, limit: int | None = None) -> int:
+    """Promote up to review.link_queue_drip (or `limit`) queued links to
+    'suggested', highest strength first. CLAUDE.md §4c: 'the first sweep
+    writes status=queued... a nightly job promotes at most
+    review.link_queue_drip per day into the review queue, highest
+    strength first. The backlog drains over weeks at a rate you can
+    actually think about.' #complicates links already bypass the queue
+    entirely at write time (see sweep_claims) so they never need this."""
+    config = config or load_config()
+    n = limit if limit is not None else config.review.link_queue_drip
+
+    rows = conn.execute(
+        "SELECT src_node_id, dst_node_id FROM links WHERE status = 'queued' "
+        "ORDER BY strength DESC LIMIT ?",
+        (n,),
+    ).fetchall()
+    if not rows:
+        return 0
+
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("BEGIN")
+    try:
+        for r in rows:
+            conn.execute(
+                "UPDATE links SET status = 'suggested' WHERE src_node_id = ? AND dst_node_id = ?",
+                (r["src_node_id"], r["dst_node_id"]),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    log.info("link.queue_drip", n_promoted=len(rows))
+    return len(rows)
+
+
 def sweep_reindex(conn, *, since: str, config: Config | None = None) -> dict:
     """Clear status='none' rows judged at/after `since` so they get a
     second look after a prompt or threshold change. Never touches links

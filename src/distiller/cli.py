@@ -417,6 +417,44 @@ def review_sync(since_iso: str | None) -> None:
     click.echo(f"materialize: {len(paths)} note(s) written")
 
 
+@cli.command(name="process-new")
+def process_new() -> None:
+    """discover -> distill --collect -> push --all -> distill --submit,
+    chained. The manual, one-button counterpart to the nightly
+    launchd/submit.sh job — run this any time instead of waiting for
+    02:00. Safe to run repeatedly: each step is already idempotent on its
+    own (discover only registers what's new, collect no-ops if nothing's
+    ready, push only drains what's scored, submit only picks up pending
+    chapters)."""
+    from distiller.discover import discover as run_discover
+    from distiller.llm import BudgetExceeded
+    from distiller.push import push_all
+    from distiller.score import collect_pending, submit_pending
+
+    config = load()
+    conn = connect(Path(config.paths.state) / "queue.db")
+    migrate(conn)
+
+    try:
+        with _job_status(conn, config, "process-new"):
+            discovered = run_discover(config)
+            n_new = sum(1 for r in discovered if r.action == "new")
+
+            collect_reports = collect_pending(conn, config=config)
+
+            pushed = push_all(config=config)
+
+            batch_ids = submit_pending(conn, config=config)
+    except BudgetExceeded as e:
+        click.echo(f"budget exceeded, aborting: {e}", err=True)
+        sys.exit(1)
+
+    click.echo(f"discover: {n_new} new book(s) registered")
+    click.echo(f"collect: {len(collect_reports)} batch(es) processed — {collect_reports}")
+    click.echo(f"push: {len(pushed)} highlight(s) sent to Readwise")
+    click.echo(f"submit: {len(batch_ids)} new batch(es) submitted")
+
+
 @cli.command()
 @click.option("--stats", "show_stats", is_flag=True)
 def nodes(show_stats: bool) -> None:
@@ -452,13 +490,95 @@ def claims(show_stats: bool) -> None:
 @click.option("--limit", "limit_n", type=int, default=None)
 @click.option("--set", "set_args", nargs=2, type=str, default=None, help="<id> <verdict>")
 @click.option("--predicate", "new_predicate", default=None)
+@click.option(
+    "--promote-queued",
+    "do_promote_queued",
+    is_flag=True,
+    help="promote up to review.link_queue_drip queued links to 'suggested' (normally runs nightly inside `learn`)",
+)
+@click.option(
+    "--web",
+    "web_claim_ref",
+    default=None,
+    help="research one claim (node_id or exact claim text) on the open web, add up to 4 connections",
+)
+@click.option(
+    "--ensure-connections",
+    "do_ensure_connections",
+    is_flag=True,
+    help="top up every claim under --min connections (default 5) with web research",
+)
+@click.option("--min", "min_connections", type=int, default=5, help="threshold for --ensure-connections")
+@click.option("--dry-run", "dry_run", is_flag=True, help="for --ensure-connections: count only, no API calls")
 def link(
-    show_pending: bool, as_json: bool, limit_n: int | None, set_args: tuple | None, new_predicate: str | None
+    show_pending: bool,
+    as_json: bool,
+    limit_n: int | None,
+    set_args: tuple | None,
+    new_predicate: str | None,
+    do_promote_queued: bool,
+    web_claim_ref: str | None,
+    do_ensure_connections: bool,
+    min_connections: int,
+    dry_run: bool,
 ) -> None:
     """Generate and manage typed connections between claims."""
     config = load()
     conn = connect(Path(config.paths.state) / "queue.db")
     migrate(conn)
+
+    if do_ensure_connections:
+        from distiller.websearch import ensure_min_connections
+
+        if dry_run:
+            report = ensure_min_connections(
+                conn, config=config, min_connections=min_connections, limit=limit_n, dry_run=True
+            )
+            click.echo(f"{report['n_claims']} claim(s) under {min_connections} connections (no API calls made)")
+            return
+
+        with _job_status(conn, config, "link", f"ensure-connections min={min_connections}"):
+            report = ensure_min_connections(
+                conn, config=config, min_connections=min_connections, limit=limit_n
+            )
+        click.echo(
+            f"{report['n_claims']} claim(s) processed, {report['n_topped_up']} topped up with web connections"
+        )
+        return
+
+    if web_claim_ref:
+        from distiller.materialize import materialize_claim
+        from distiller.websearch import find_web_connections
+
+        with _job_status(conn, config, "link", f"web {web_claim_ref[:60]}"):
+            result = find_web_connections(conn, web_claim_ref, config=config)
+            if result["connections"]:
+                src_node_id = conn.execute(
+                    "SELECT node_id FROM nodes WHERE text = ?", (result["claim"],)
+                ).fetchone()["node_id"]
+                materialize_claim(conn, src_node_id, config=config)
+
+        if as_json:
+            import json
+
+            click.echo(json.dumps(result))
+            return
+
+        click.echo(f'"{result["claim"]}" — {len(result["connections"])} connection(s) found:')
+        for c in result["connections"]:
+            click.echo(f"  #{c['predicate']} ({c['strength']:.2f}) {c['claim']}")
+            click.echo(f"    {c.get('title', '')} — {c['url']}")
+        return
+
+    if do_promote_queued:
+        from distiller.link import promote_queued
+        from distiller.materialize import materialize_all
+
+        n = promote_queued(conn, config=config, limit=limit_n)
+        if n:
+            materialize_all(conn, config=config)
+        click.echo(f"promoted {n} queued link(s) to suggested")
+        return
 
     if set_args:
         link_id, verdict = set_args

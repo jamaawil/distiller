@@ -15,7 +15,7 @@ from pathlib import Path
 
 import structlog
 
-from distiller.chunk import Book, Chapter, Paragraph, iter_paragraphs, parse
+from distiller.chunk import Book, Chapter, NeedsOcrError, Paragraph, iter_paragraphs, parse
 from distiller.config import Config
 from distiller.config import load as load_config
 from distiller.llm import PRICES, complete, collect_raw, submit
@@ -873,14 +873,36 @@ def submit_pending(
         "ORDER BY discovered_at LIMIT ?",
         (config.budget.max_books_per_run,),
     ).fetchall()
+
+    def _mark_parse_failed(book_uid: str, error: Exception) -> None:
+        # One book's file going missing/moved/corrupt must never take down
+        # submission for every OTHER ready book — same discipline as
+        # collect_pending's per-book isolation. CLAUDE.md §9b: state =
+        # parse_failed, report, never silently swallow it.
+        conn.execute(
+            "UPDATE books SET state = 'parse_failed', error = ? WHERE book_uid = ?",
+            (str(error), book_uid),
+        )
+        conn.commit()
+        log.warning("distill.submit_parse_failed", book_uid=book_uid, error=str(error))
+
+    still_ready = []
     for b in ready_books:
-        ensure_chapters_registered(conn, b)
+        try:
+            ensure_chapters_registered(conn, b)
+            still_ready.append(b)
+        except (OSError, NeedsOcrError) as e:
+            _mark_parse_failed(b["book_uid"], e)
 
     book_cache: dict[str, Book] = {}
     chapter_rows = []  # (uid, idx, params)
-    for b in ready_books:
+    for b in still_ready:
         uid = b["book_uid"]
-        book_cache[uid] = parse(b["path"])
+        try:
+            book_cache[uid] = parse(b["path"])
+        except (OSError, NeedsOcrError) as e:
+            _mark_parse_failed(uid, e)
+            continue
         book = book_cache[uid]
         pending = conn.execute(
             "SELECT * FROM chapters WHERE book_uid = ? AND state = 'pending' "
@@ -1101,9 +1123,37 @@ def collect_pending(conn, *, config: Config | None = None) -> list[dict]:
                     book_row = conn.execute(
                         "SELECT * FROM books WHERE book_uid = ?", (uid,)
                     ).fetchone()
-                    book_cache[uid] = parse(book_row["path"])
-                    doc_type_cache[uid] = book_row["doc_type"] or "book"
+                    try:
+                        book_cache[uid] = parse(book_row["path"])
+                        doc_type_cache[uid] = book_row["doc_type"] or "book"
+                    except (OSError, NeedsOcrError) as e:
+                        # One book's file going missing/corrupt (moved,
+                        # deleted from a staging dir, drive unmounted) must
+                        # never take down collection for every OTHER book
+                        # in the same batch — CLAUDE.md §9b: state =
+                        # parse_failed, report, never silently swallow it.
+                        book_cache[uid] = None
+                        conn.execute(
+                            "UPDATE books SET state = 'parse_failed', error = ? WHERE book_uid = ?",
+                            (str(e), uid),
+                        )
+                        conn.commit()
+                        log.warning("distill.collect_parse_failed", book_uid=uid, error=str(e))
+
                 book = book_cache[uid]
+                if book is None:
+                    # Anthropic's call succeeded; our local parse of the
+                    # source file didn't. Reclassify so counts stay
+                    # accurate rather than double-counting this result.
+                    counts["succeeded"] -= 1
+                    counts["errored"] = counts.get("errored", 0) + 1
+                    conn.execute(
+                        "UPDATE chapters SET state = 'failed' WHERE book_uid = ? AND idx = ?",
+                        (uid, chapter_idx),
+                    )
+                    conn.commit()
+                    continue
+
                 doc_type = doc_type_cache[uid]
                 chapter = book.chapters[chapter_idx]
                 if doc_type == "fiction":

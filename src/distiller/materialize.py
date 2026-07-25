@@ -111,30 +111,77 @@ def _evidence_and_sources(conn, claim_id: str, config: Config) -> tuple[str, lis
         if src not in sources:
             sources.append(src)
 
+    if not rows:
+        # No passage evidence — a claim found via on-demand web research
+        # (CLAUDE.md §4c extension) has no quoted passage, just a source
+        # to point at. evidence_tier='web' is the marker; render a link
+        # rather than leaving the section silently empty.
+        web = conn.execute(
+            "SELECT url, title, publisher FROM web_sources WHERE claim_id = ?", (claim_id,)
+        ).fetchone()
+        if web is not None:
+            label = web["title"] or web["url"]
+            publisher = f" ({web['publisher']})" if web["publisher"] else ""
+            lines.append(f"> [{label}]({web['url']}){publisher}")
+            sources.append(web["title"] or web["url"])
+
     return "\n\n".join(lines), sources
+
+
+def _source_label(conn, node_id: str, config: Config) -> str | None:
+    """Where a linked claim's own evidence comes from — a book citation to
+    go find the quote in, or a URL to go read. Shown inline so 'Suggested'
+    doesn't require opening the target note just to see if it's worth
+    following."""
+    passage = conn.execute(
+        """
+        SELECT b.author AS author, b.title AS title, p.location AS location
+        FROM passages p JOIN books b ON b.book_uid = p.book_uid
+        WHERE p.claim_id = ? ORDER BY p.pushed_at LIMIT 1
+        """,
+        (node_id,),
+    ).fetchone()
+    if passage is not None:
+        title = truncate_title(passage["title"] or "", config.cite.title_max_chars)
+        return config.cite.format.format(author=passage["author"] or "", title=title, location=passage["location"])
+
+    web = conn.execute(
+        "SELECT url, title FROM web_sources WHERE claim_id = ?", (node_id,)
+    ).fetchone()
+    if web is not None:
+        return f"[{web['title'] or web['url']}]({web['url']})"
+
+    return None
 
 
 def _related_links_body(conn, claim_id: str, config: Config, *, status: str, limit: int | None = None) -> str:
     query = (
-        "SELECT n.text AS text, l.predicate AS predicate, l.strength AS strength FROM links l "
-        "JOIN nodes n ON n.node_id = l.dst_node_id "
+        "SELECT n.node_id AS node_id, n.text AS text, l.predicate AS predicate, l.strength AS strength "
+        "FROM links l JOIN nodes n ON n.node_id = l.dst_node_id "
         "WHERE l.src_node_id = ? AND l.status = ? AND l.scope IN ('inter', 'project') "
         "ORDER BY l.strength DESC"
     )
     if limit is not None:
         query += f" LIMIT {int(limit)}"
     rows = conn.execute(query, (claim_id, status)).fetchall()
-    return "\n".join(
-        f"- [[{sanitize_filename(r['text'], config.claim.strip_chars)}]] #{r['predicate']} ({r['strength']:.2f})"
-        for r in rows
-    )
+
+    lines = []
+    for r in rows:
+        source = _source_label(conn, r["node_id"], config)
+        suffix = f" — {source}" if source else ""
+        lines.append(
+            f"- [[{sanitize_filename(r['text'], config.claim.strip_chars)}]] "
+            f"#{r['predicate']} ({r['strength']:.2f}){suffix}"
+        )
+    return "\n".join(lines)
 
 
 def materialize_claim(conn, claim_id: str, *, config: Config | None = None) -> Path:
     config = config or load_config()
 
     claim_row = conn.execute(
-        "SELECT n.text AS text, cl.evidence_count AS evidence_count, cl.first_seen AS first_seen "
+        "SELECT n.text AS text, n.origin AS origin, cl.evidence_count AS evidence_count, "
+        "cl.first_seen AS first_seen "
         "FROM claims cl JOIN nodes n ON n.node_id = cl.claim_id WHERE cl.claim_id = ?",
         (claim_id,),
     ).fetchone()
@@ -160,8 +207,12 @@ def materialize_claim(conn, claim_id: str, *, config: Config | None = None) -> P
         else:
             content = _append_marker_blocks(content, evidence_body, links_body, suggested_body)
     else:
+        # JA-picks means "came through Readwise review" — a web-research
+        # claim never did, so it gets its own tag rather than a misleading
+        # one.
+        tags = ["JA-picks"] if claim_row["origin"] != "web" else ["web-research"]
         content = _fresh_claim_note(
-            claim_text, claim_row["evidence_count"], claim_row["first_seen"] or "", sources, ["JA-picks"]
+            claim_text, claim_row["evidence_count"], claim_row["first_seen"] or "", sources, tags
         )
         content = _replace_marker_region(content, "evidence", evidence_body)
         content = _replace_marker_region(content, "links", links_body)

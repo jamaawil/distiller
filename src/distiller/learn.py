@@ -241,8 +241,19 @@ def learn(conn, *, config: Config | None = None, repo_dir: Path | None = None) -
     _git_commit(repo_dir, ["taste.md", "config.yaml", "state/prompts/"])
 
     from distiller.backup import run_backup
+    from distiller.link import promote_queued
+    from distiller.materialize import materialize_all
 
     run_backup(config)
+
+    # CLAUDE.md §4c: "a nightly job promotes at most review.link_queue_drip
+    # per day into the review queue, highest strength first." Re-materialize
+    # afterward so the promoted links are visible in the vault by morning,
+    # not just in the database.
+    n_promoted = promote_queued(conn, config=config)
+    if n_promoted:
+        materialize_all(conn, config=config)
+        log.info("learn.links_promoted", n=n_promoted)
 
     log.info("learn.done", path=str(TASTE_PATH))
     return TASTE_PATH

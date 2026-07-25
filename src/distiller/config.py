@@ -124,6 +124,7 @@ class EvidenceTiersConfig:
     scholarship: float
     trade: float
     fiction: float
+    web: float
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,7 @@ def load(path: str | Path | None = None) -> Config:
         scholarship=_get(raw, "evidence_tiers.scholarship"),
         trade=_get(raw, "evidence_tiers.trade"),
         fiction=_get(raw, "evidence_tiers.fiction"),
+        web=_get(raw, "evidence_tiers.web"),
     )
 
     budget = BudgetConfig(

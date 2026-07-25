@@ -86,11 +86,12 @@ evidence_tiers:             # corroboration weight by source type — CLAUDE.md 
   primary_study: 0.8
   scholarship: 0.5
   trade: 0.3
+  web: 0.15                 # on-demand web research — unvetted, below trade on purpose
   fiction: 0.0              # excluded from the evidence graph entirely
 
 budget:
-  daily_usd_cap: 10.00      # breach ABORTS the run — never silently downgrades
-  monthly_usd_cap: 30.00
+  daily_usd_cap: 1.00       # breach ABORTS the run — never silently downgrades
+  monthly_usd_cap: 5.00     # hard ceiling — resets in real terms each calendar month
   max_books_per_run: 10
   max_chapters_per_book: 60 # guards a malformed EPUB parsed as 4,000 chapters
 

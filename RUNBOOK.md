@@ -54,7 +54,7 @@ the repo. Then `uv run distiller doctor` — every line should read `OK`.
 
 **[obsidian] You have the file in hand:**
 
-1. Drop the EPUB/PDF in `~/Downloads` (wherever `STAGING` points in `config.js`).
+1. Drop the EPUB/PDF in `~/Downloads/Books` (wherever `STAGING` points in `config.js`).
 2. Command palette → `Distiller: Add Book`.
 3. Type title, then author — this is canonical; get it right here.
 4. Pick the file from the suggester.
@@ -131,6 +131,36 @@ Each suggestion: accept / reject / flip direction / change predicate. Flip and r
 matter more than they look — a near-miss (right relation, wrong direction; right pair, wrong
 predicate) teaches the classifier more than a clean accept or reject.
 
+**Why some claims show nothing here at first:** links start as `status='queued'`, and a nightly
+drip (`review.link_queue_drip`, default 20/day) promotes the highest-strength ones to
+`suggested` — capped on purpose so a big sweep doesn't dump hundreds of suggestions on you at
+once. A brand-new claim's link can take a few days to surface this way. To promote a bigger
+batch immediately: `uv run distiller link --promote-queued --limit 100` [terminal].
+
+---
+
+## 7b. Finding connections on the open web [obsidian]
+
+Everything above links your own library to itself. This is different: for one claim you're
+looking at, search the actual internet for outside sources that bear on it, and add up to 4 as
+real claims in the graph — evidence_tier `web` (below `trade`, deliberately: found
+automatically, not curated by you), tagged `web-research` rather than `JA-picks` so you can
+always tell them apart from anything that came through Readwise review.
+
+Open a note in `01-Claims/`, command palette → `Distiller: Find Web Connections` (see §10 to
+set this macro up). A few things worth knowing:
+
+- **On-demand only, never automatic.** Each run is a real web search plus two model calls —
+  roughly $0.05–0.10 depending on how much searching it needs. Run it on claims you actually
+  care about, not your whole library.
+- **It looks for disagreement, not just agreement.** In testing, this surfaced two sources that
+  *contradict* a claim from a 1950 cookbook about postwar rationing — exactly the kind of thing
+  worth knowing and easy to miss on your own.
+- Results land straight in `## Suggested` (no queue delay — this is already a deliberate,
+  one-at-a-time action). Review and accept/reject them the same way as any other link, via
+  `Distiller: Review Links`.
+- Terminal equivalent: `uv run distiller link --web "<exact claim text or node_id>"`.
+
 ---
 
 ## 8. Checking status & cost
@@ -141,7 +171,7 @@ a side pane (re-renders live).
 **[terminal]** Full health check:
 
 ```bash
-uv run distiller doctor      # 14 checks; exits non-zero on any failure
+uv run distiller doctor      # health check; exits non-zero on any failure
 uv run distiller cost        # today / month spend vs. caps
 ```
 
@@ -163,10 +193,10 @@ never silently downgrades the model.
 
 ---
 
-## 10. Adding the two new QuickAdd macros
+## 10. Adding the new QuickAdd macros
 
-`push --all` and `review-sync` were added to the CLI this pass but aren't wired into Obsidian
-yet. Five minutes, once:
+`push --all` and `review-sync` were added to the CLI but aren't wired into Obsidian yet. Five
+minutes, once:
 
 1. Settings → QuickAdd → Add Choice → Macro → name it `Distiller: Push`.
 2. Click it → Add Command → User Script → `run.js` (same script `Distiller: Distill` uses).
@@ -176,6 +206,13 @@ yet. Five minutes, once:
 
 Every future CLI command becomes a macro the same way: new macro → `run.js` → set
 `subcommand` via the gear icon.
+
+**`Distiller: Find Web Connections`** needs its own script (it reads the currently-open note's
+claim, `run.js`'s generic subcommand can't do that):
+
+1. Add Choice → Macro → name it `Distiller: Find Web Connections`.
+2. Add Command → User Script → `webConnect.js` (already in `_scripts/`, no config needed).
+3. Turn on "Show in command palette".
 
 ---
 
@@ -209,13 +246,13 @@ Every future CLI command becomes a macro the same way: new macro → `run.js` �
 | `push` | `--all [--limit]` · `--path --chapter [--limit]` | Push queued passages to Readwise |
 | `promote` | `--since` | Diff Readwise verdicts back into the queue |
 | `review-sync` | `--since` | promote → sweep --incremental → materialize |
-| `link` | `--pending --json --limit` · `--set <id> <verdict> [--predicate]` | Manage typed connections |
+| `link` | `--pending --json --limit` · `--set <id> <verdict> [--predicate]` · `--promote-queued [--limit]` · `--web "<claim>"` | Manage typed connections; drip-promote the queue; on-demand web research |
 | `sweep` | `--incremental` · `--backfill [--dry-run]` · `--reindex --since` | (Re)link the whole corpus |
 | `materialize` | `--claim <id>` (omit for all) | Write/merge vault notes |
 | `backfill` | `--readwise --vault --claims-folder --limit --dry-run` | One-time legacy corpus import |
 | `learn` | | Rebuild taste.md, metrics, git-commit, backup |
 | `backup` | | Hot-backup state/*.db, prune >30 days |
-| `doctor` | `--json` | 14-point health check |
+| `doctor` | `--json` | health check (grows with your job history) |
 | `status` | `--json` | Render status note |
 | `cost` | `--today --month` | Report spend |
 | `claims` | `--stats` | Claim counts and evidence totals |
@@ -235,6 +272,8 @@ Everything tunable is in `config.yaml`. Likely to touch:
 | `review.daily_highlight_cap` | 100 | Review volume feels wrong |
 | `review.link_review_session_cap` | 20 | Link sessions feel too long |
 | `selection.criteria_weights.reversal` | 1.2 | Want more/fewer assumption-overturning claims |
+| `review.link_queue_drip` | 20/day | Backlog of queued links draining too slow/fast |
+| `evidence_tiers.web` | 0.15 | Web-research claims feel over/under-weighted vs. your library |
 
 Anything under `models:`, `thresholds:`, `evidence_tiers:` changes what counts as a good
 claim/link — watch `metrics.jsonl` for a week after touching those, not just the next run.
