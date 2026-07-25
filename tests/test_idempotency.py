@@ -20,11 +20,7 @@ from distiller.config import load as load_config
 from distiller.db import connect
 from distiller.push import book_uid, highlight_url, push_chapter
 
-TEST_EPUB = (
-    "/Users/polymath/Downloads/A Terrible Thing to Waste_ Environmental Racism and "
-    "Its Assault on the American Mind by Harriet A. Washington EPUB/"
-    "A Terrible Thing to Waste by Harriet A. Washington.epub"
-)
+TEST_EPUB = "/Users/polymath/Downloads/Books/A Terrible Thing to Waste by Harriet A. Washington.epub"
 TEST_CHAPTER = 3
 
 
