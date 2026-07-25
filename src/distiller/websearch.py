@@ -186,6 +186,14 @@ def find_web_connections(
             strength = 0.5
 
         dst_node_id = _persist_web_connection(conn, src_node_id, item, config=config)
+        if dst_node_id == src_node_id:
+            # The web source's claim deduped (>= thresholds.claim_dedup)
+            # straight back onto the claim we started from — it's the same
+            # claim restated, not a distinct connection. upsert_claim
+            # already recorded it as additional evidence; writing a link
+            # here would just be a self-link.
+            log.info("websearch.self_dedup", claim=claim_text, url=item.get("url"))
+            continue
         _write_web_link(conn, src_node_id, dst_node_id, predicate, strength)
         written.append({**item, "predicate": predicate, "strength": strength})
 
