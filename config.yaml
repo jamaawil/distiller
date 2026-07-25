@@ -4,13 +4,13 @@
 
 paths:
   library: "~/Google Drive/My Drive/year-books/2026"
-  vault: "~/Obsidian/distiller-vault"
+  vault: "~/Documents/Knowledge/Distiller-vault"
   # Indexed as link targets (CLAUDE.md §4c). Add your existing vault here to
   # let new claims connect to notes you wrote years ago.
   index_paths:
-    - "~/Obsidian/distiller-vault/01-Claims"
-    - "~/Obsidian/distiller-vault/03-Notes"
-    # - "~/Obsidian/existing-vault"     # read-only; never written to
+    - "~/Documents/Knowledge/Distiller-vault/01-Claims"
+    - "~/Documents/Knowledge/Distiller-vault/03-Notes"
+    - "~/Documents/Knowledge"     # read-only; never written to
   state: "./state"
   fixtures: "./tests/fixtures"
 
@@ -38,7 +38,7 @@ selection:
     formulation: 0.8
     reversal: 1.2           # weighted up on purpose — see CLAUDE.md §6
   prefilter:
-    enabled: false          # session 3
+    enabled: true           # PROMPTS.md P12
     target_kill_rate: 0.70  # alert if it drifts below 0.55
 
 claim:
@@ -50,6 +50,9 @@ claim:
     - "the author"
     - "the book"
     - "the chapter"
+    - "the document"
+    - "the text"
+    - "a text"
   strip_chars: ':/\\|#^[]"'  # filesystem safety — claim becomes a filename
 
 review:
@@ -86,7 +89,7 @@ evidence_tiers:             # corroboration weight by source type — CLAUDE.md 
   fiction: 0.0              # excluded from the evidence graph entirely
 
 budget:
-  daily_usd_cap: 2.00       # breach ABORTS the run — never silently downgrades
+  daily_usd_cap: 10.00      # breach ABORTS the run — never silently downgrades
   monthly_usd_cap: 30.00
   max_books_per_run: 10
   max_chapters_per_book: 60 # guards a malformed EPUB parsed as 4,000 chapters
